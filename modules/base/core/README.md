@@ -1,6 +1,6 @@
 # @kotori-bot/kotori-plugin-core
 
-Base on tencent api.
+Core plugin for Kotori Bot, providing basic management commands, command argument/permission validation, and help system.
 
 ## Commands
 
@@ -8,8 +8,11 @@ Base on tencent api.
 - `/bot` View current bot info and running status
 - `/bots` View all bots info and running status
 - `/about` View about info
+- `/locale <lang>` Switch current bot language
+- `/module [name]` View loaded modules or module details
+- `/restart` Restart Kotori instance
 - `/help [...command]` View command help info
-- `/menu` View Bot's menu
+- `/menu` View Bot's custom menu (enabled when `content` is configured)
 
 ```bash
 /core
@@ -60,8 +63,8 @@ NodeJS Version: v18.18.1
 ```typescript
 interface Config extends ModuleConfig {
   alias?: string; // alias of /menu
-  keywords?: string[]; // keyowrds of /menu
-  content: string; // content of menu
+  keywords?: string[]; // keywords of /menu (default: ['菜单', '功能'])
+  content?: string; // custom content of /menu
 }
 ```
 

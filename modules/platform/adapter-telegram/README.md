@@ -7,7 +7,8 @@ Supports for telegram. Create own bot: [@BotFather](https://t.me/BotFather). And
 ```typescript
 export const config = Tsu.Object({
   token: Tsu.String().describe("Bot's token"),
-  proxy: Tsu.String().optional().describe('Proxy address (if you are in China)')
+  proxy: Tsu.String().optional().describe('Proxy address (http, https or socks5)'),
+  apiRoot: Tsu.String().optional().describe('Custom Telegram API Server (e.g. local bot api server)')
 })
 ```
 
@@ -15,22 +16,39 @@ export const config = Tsu.Object({
 
 ### Events
 
-- on_message (fully supported)
+- on_message (private, group, supergroup, channel)
+- on_group_increase
+- on_group_decrease
 
 ### Api
 
 - sendPrivateMsg
 - sendGroupMsg
 - sendChannelMsg
+- deleteMsg
+- getSelfInfo
+- getUserInfo
+- getGroupInfo
+- getGroupMemberCount
+- getGroupAdminList
+- kickGroupMember
+- unbanGroupMember
+- setGroupTitle
+- pinMessage
+- unpinMessage
 
 ### Elements
 
 - text
+- mention
+- mentionAll
 - image
 - voice
 - audio
 - video
+- file
 - location
+- reply
 
 ## TODO
 

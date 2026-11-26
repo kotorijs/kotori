@@ -1,6 +1,6 @@
-# @kotori-bot/kotori-plugin-adapter-onebot
+# @kotori-bot/kotori-plugin-adapter-qq
 
-Base on tencent api.
+Base on Tencent QQ Bot Official API.
 
 ## Config
 
@@ -8,7 +8,10 @@ Base on tencent api.
 export const config = Tsu.Object({
   appid: Tsu.String().describe('Appid, get from https://q.qq.com/qqbot/'),
   secret: Tsu.String().describe("Bot's secret "),
-  retry: Tsu.Number().positive().default(10).describe('try reconnect times when disconnected (seconds)')
+  sandbox: Tsu.Boolean().default(false).describe('Enable sandbox environment'),
+  retry: Tsu.Number().positive().default(10).describe('try reconnect times when disconnected (seconds)'),
+  apiAddress: Tsu.String().optional().describe('Custom QQ Open Platform API base URL'),
+  wsAddress: Tsu.String().optional().describe('Custom QQ Open Platform WebSocket URL')
 })
 ```
 
@@ -16,20 +19,34 @@ export const config = Tsu.Object({
 
 ### Events
 
-- on_message
+- on_message (group, private/C2C, DM, channel)
+- on_group_increase
+- on_group_decrease
+- on_friend_increase
+- on_friend_decrease
 
 ### Api
 
+- sendPrivateMsg
 - sendGroupMsg
 - sendChannelMsg
+- deleteMsg
+- getSelfInfo
+- getUserInfo
+- getGroupInfo
+- getChannelInfo
 
 ### Elements
 
 - text
 - image
 - voice
-- mention
+- audio
 - video
+- file
+- mention
+- mentionAll
+- reply
 
 ## Reference
 

@@ -1,4 +1,4 @@
-# @kotori-bot/kotori-plugin-adapter-onebot
+# @kotori-bot/kotori-plugin-adapter-sandbox
 
 To test bot for Kotori.
 
