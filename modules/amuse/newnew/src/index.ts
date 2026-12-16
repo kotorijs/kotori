@@ -267,7 +267,7 @@ export function main(ctx: Context, config: Config) {
     .shortcut('社保')
     .option('C', 'cut:boolean 寸止模式')
     .action(async ({ args, options: { cut } }, session) => {
-      const targets = [...new Set(args.map((userId) => /^<@!?(\w+)>$/.exec(userId)?.[1] ?? userId))].filter(
+      const targets = [...new Set(args.map((userId) => /^<@!?([^>]+)>$/.exec(userId)?.[1] ?? userId))].filter(
         (userId) => userId && userId !== session.userId
       )
       if (targets.length > 0) {

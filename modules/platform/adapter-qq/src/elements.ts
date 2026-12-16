@@ -76,10 +76,10 @@ export class QQElements extends Elements {
 
     // 2. Text (keep mentioned user ids so commands can read multiple targets)
     const content = d.content ?? ''
-    const mentionIds = [...content.matchAll(/<@!?(\w+)>/g)].map((match) => match[1])
+    const mentionIds = [...content.matchAll(/<@!?([^>]+)>/g)].map((match) => match[1])
     const missingMentionIds = (d.mentions ?? []).map(({ id }) => id).filter((id) => !mentionIds.includes(id))
-    const plainContent = content.replace(/<@!?\w+>/g, '').trim()
-    const commandContent = [content.replace(/<@!?(\w+)>/g, ' $1 ').trim(), ...missingMentionIds].filter(Boolean).join(' ')
+    const plainContent = content.replace(/<@!?[^>]+>/g, '').trim()
+    const commandContent = [content.replace(/<@!?([^>]+)>/g, ' $1 ').trim(), ...missingMentionIds].filter(Boolean).join(' ')
     if (commandContent) {
       altText += plainContent
       segments.push(new MessageSingle('text', { text: commandContent }))
