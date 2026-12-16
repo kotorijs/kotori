@@ -36,7 +36,7 @@ export const config = Tsu.Union(
 
 type OnebotConfig = Tsu.infer<typeof config> & AdapterConfig
 
-const handleMsg = (msg?: unknown) => (typeof msg === 'string' ? msg.replace(/\[CQ:at,qq=(.*?)\]/g, '$1') : '')
+const handleMsg = (msg?: unknown) => (typeof msg === 'string' ? msg.replace(/\[CQ:at,qq=(.*?)\]/g, ' $1 ') : '')
 
 export class OnebotAdapter extends Adapters.WebSocket<OnebotApi, OnebotConfig, OnebotElements> {
   private readonly address: string
