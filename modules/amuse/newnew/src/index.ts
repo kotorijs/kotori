@@ -1,4 +1,4 @@
-import { type Context, MessageScope, Messages, type SessionMsg, Tsu, UserAccess } from 'kotori-bot'
+import { type Context, Messages, type SessionMsg, Tsu, UserAccess } from 'kotori-bot'
 
 export const lang = [__dirname, '../locales']
 
@@ -31,18 +31,7 @@ interface CumData {
 
 type InteractionType = 'cum' | 'mofu'
 
-interface InteractionInvitation {
-  senderId: string
-  targetId: string
-  scope: string
-  type: InteractionType
-  cut: boolean
-  expiresAt: number
-}
-
 interface InteractionData {
-  invitations: Record<string, InteractionInvitation>
-  cooldowns: Record<string, number>
   disabledUsers: Record<string, boolean>
   blockedUsers: Record<string, string[]>
 }
@@ -65,23 +54,12 @@ export function main(ctx: Context, config: Config) {
   const saveMofuData = (data: CumData) => ctx.file.save(MOFU_DATA_FILE, data)
   const getTodayStart = () => new Date(new Date().setHours(0, 0, 0, 0)).getTime()
   const INTERACTION_DATA_FILE = 'interaction_data.json'
-  const INVITATION_TIMEOUT = 2 * 60 * 1000
-  const INVITATION_COOLDOWN = 60 * 1000
-  const loadInteractionData = () =>
-    ctx.file.load<InteractionData>(INTERACTION_DATA_FILE, 'json', {
-      invitations: {},
-      cooldowns: {},
-      disabledUsers: {},
-      blockedUsers: {}
-    })
+  const loadInteractionData = () => {
+    const data = ctx.file.load<Partial<InteractionData>>(INTERACTION_DATA_FILE, 'json', {})
+    return { disabledUsers: data.disabledUsers ?? {}, blockedUsers: data.blockedUsers ?? {} }
+  }
   const saveInteractionData = (data: InteractionData) => ctx.file.save(INTERACTION_DATA_FILE, data)
   const getUserKey = (session: SessionMsg, userId: string): string => `${session.api.adapter.identity}${userId}`
-  const getScopeKey = (session: SessionMsg): string | undefined =>
-    session.type === MessageScope.GROUP
-      ? JSON.stringify([session.api.adapter.identity, session.type, session.groupId])
-      : session.type === MessageScope.CHANNEL
-        ? JSON.stringify([session.api.adapter.identity, session.type, session.guildId, session.channelId])
-        : undefined
   const getDailyRecord = (data: CumData, userId: string, todayStart: number): CumData[string] => {
     const record = data[userId] ?? { given: 0, received: 0, lastTime: 0 }
     if (record.lastTime < todayStart) {
@@ -113,67 +91,30 @@ export function main(ctx: Context, config: Config) {
     if (targetThickness < senderThickness) return '群友 {0} 的OO太小了，{1} 你的社保无法进入！'
     return undefined
   }
-  const startInvitation = async (session: SessionMsg, type: InteractionType, targetUserId: string, cut = false): Promise<void> => {
-    const scope = getScopeKey(session)
-    if (!scope) return session.quick('请在群聊或频道中发起互动邀请。')
+  const settleInteraction = async (session: SessionMsg, type: InteractionType, targetUserId: string, cut = false): Promise<void> => {
     const senderId = getUserKey(session, session.userId)
     const targetId = getUserKey(session, targetUserId)
     const params = [Messages.mention(targetUserId), Messages.mention(session.userId)]
     const interactionData = loadInteractionData()
-    const now = Date.now()
-    for (const [key, invitation] of Object.entries(interactionData.invitations))
-      if (invitation.expiresAt <= now) delete interactionData.invitations[key]
-    for (const [key, cooldown] of Object.entries(interactionData.cooldowns)) if (cooldown <= now) delete interactionData.cooldowns[key]
-    if (interactionData.disabledUsers[senderId]) return session.quick('你已关闭互动邀请，使用“开启互动”重新开启。')
-    if (interactionData.disabledUsers[targetId]) return session.quick(['群友 {0} 已关闭互动邀请。', params])
-    if (interactionData.blockedUsers[targetId]?.includes(senderId)) return session.quick(['群友 {0} 暂不接受你的互动邀请。', params])
-    if (interactionData.blockedUsers[senderId]?.includes(targetId)) return session.quick(['你已屏蔽群友 {0}，无法向对方发出邀请。', params])
-    const cooldownKey = JSON.stringify([scope, senderId])
-    if (interactionData.cooldowns[cooldownKey] > now)
-      return session.quick([`请稍等 {0} 秒后再发邀请。`, [Math.ceil((interactionData.cooldowns[cooldownKey] - now) / 1000)]])
-    if (Object.values(interactionData.invitations).some((invitation) => invitation.scope === scope && invitation.senderId === senderId))
-      return session.quick('你有一个待处理的邀请，请等对方回应后再发起。')
-    const invitationKey = JSON.stringify([scope, targetId])
-    if (interactionData.invitations[invitationKey]) return session.quick(['群友 {0} 有一个待处理的邀请。', params])
+    if (interactionData.disabledUsers[senderId]) return session.quick('你已关闭互动，使用“开启互动”重新开启。')
+    if (interactionData.disabledUsers[targetId]) return session.quick(['群友 {0} 已关闭互动。', params])
+    if (interactionData.blockedUsers[targetId]?.includes(senderId)) return session.quick(['群友 {0} 暂不接受来自你的互动。', params])
+    if (interactionData.blockedUsers[senderId]?.includes(targetId)) return session.quick(['你已屏蔽群友 {0}，无法对其发起互动。', params])
     const records = type === 'cum' ? loadData() : loadMofuData()
-    if (getDailyRecord(records, senderId, getTodayStart()).given >= config.maxCount)
-      return session.quick(['{1} 今天的主动互动次数已用完啦，明天再来吧。', params])
-    if (getDailyRecord(records, targetId, getTodayStart()).received >= config.maxCount2)
-      return session.quick(['{0} 今天的被动互动次数已用完啦。', params])
+    const todayStart = getTodayStart()
+    const senderRecord = getDailyRecord(records, senderId, todayStart)
+    const targetRecord = getDailyRecord(records, targetId, todayStart)
+    if (senderRecord.given >= config.maxCount) return session.quick(['{1} 今天的主动互动次数已用完啦，明天再来吧。', params])
+    if (targetRecord.received >= config.maxCount2) return session.quick(['{0} 今天的被动互动次数已用完啦。', params])
     const error = getEligibilityError(type, senderId, targetId)
     if (error) return session.quick([error, params])
-    interactionData.invitations[invitationKey] = {
-      senderId,
-      targetId,
-      scope,
-      type,
-      cut,
-      expiresAt: now + INVITATION_TIMEOUT
-    }
-    interactionData.cooldowns[cooldownKey] = now + INVITATION_COOLDOWN
-    saveInteractionData(interactionData)
-    return session.quick([
-      type === 'cum'
-        ? '{1} 邀请 {0} 进行社保{2}。请在 2 分钟内使用“接受互动”或“拒绝互动”。'
-        : '{1} 邀请 {0} 一起磨豆腐。请在 2 分钟内使用“接受互动”或“拒绝互动”。',
-      type === 'cum' ? [...params, cut ? '（寸止模式）' : ''] : params
-    ])
-  }
-  const settleInvitation = async (session: SessionMsg, invitation: InteractionInvitation): Promise<void> => {
-    const data = invitation.type === 'cum' ? loadData() : loadMofuData()
-    const todayStart = getTodayStart()
-    const senderRecord = getDailyRecord(data, invitation.senderId, todayStart)
-    const targetRecord = getDailyRecord(data, invitation.targetId, todayStart)
-    const senderUserId = session.api.adapter.identity ? invitation.senderId.slice(session.api.adapter.identity.length) : invitation.senderId
-    const targetUserId = session.api.adapter.identity ? invitation.targetId.slice(session.api.adapter.identity.length) : invitation.targetId
-    const params = [Messages.mention(targetUserId), Messages.mention(senderUserId)]
     const now = Date.now()
-    if (invitation.type === 'mofu') {
+    if (type === 'mofu') {
       senderRecord.given += 1
       targetRecord.received += 1
       senderRecord.lastTime = now
       targetRecord.lastTime = now
-      saveMofuData(data)
+      saveMofuData(records)
       return session.quick(['{1} 和 {0} 一起磨出了嫩豆腐，配合默契！', params])
     }
     const noPregnancy = Math.random() < config.probability
@@ -191,67 +132,17 @@ export function main(ctx: Context, config: Config) {
       '一群异形！'
     ]
     const pickBaby = () => babyTypes[Math.floor(Math.random() * babyTypes.length)]
-    const cutFailed = invitation.cut && Math.random() < config.cutProbability
-    if (!invitation.cut || cutFailed) {
+    const cutFailed = cut && Math.random() < config.cutProbability
+    if (!cut || cutFailed) {
       senderRecord.given += 1
       targetRecord.received += 1
     }
     senderRecord.lastTime = now
     targetRecord.lastTime = now
-    saveData(data)
-    if (invitation.cut && !cutFailed) return session.quick(['{1} 和 {0} 成功寸止！(好腰力！)', params])
+    saveData(records)
+    if (cut && !cutFailed) return session.quick(['{1} 和 {0} 成功寸止！(好腰力！)', params])
     if (noPregnancy) return session.quick(['{1} 和 {0} 完成了社保互动，但没有怀孕……', params])
     return session.quick([`{1} 和 {0} 完成了社保互动，群友诞下了 ${pickBaby()}`, params])
-  }
-  const respondToInvitation = async (session: SessionMsg, accept: boolean): Promise<void> => {
-    const scope = getScopeKey(session)
-    if (!scope) return session.quick('请在发起邀请的群聊或频道中回应。')
-    const targetId = getUserKey(session, session.userId)
-    const invitationKey = JSON.stringify([scope, targetId])
-    const interactionData = loadInteractionData()
-    const invitation = interactionData.invitations[invitationKey]
-    if (!invitation) return session.quick('你没有待处理的互动邀请。')
-    if (invitation.expiresAt <= Date.now()) {
-      delete interactionData.invitations[invitationKey]
-      saveInteractionData(interactionData)
-      return session.quick('这条互动邀请已过期。')
-    }
-    if (!accept) {
-      delete interactionData.invitations[invitationKey]
-      saveInteractionData(interactionData)
-      return session.quick(['你拒绝了群友 {0} 的互动邀请。', [invitation.senderId.slice(session.api.adapter.identity.length)]])
-    }
-    if (
-      interactionData.disabledUsers[invitation.senderId] ||
-      interactionData.disabledUsers[targetId] ||
-      interactionData.blockedUsers[invitation.senderId]?.includes(targetId) ||
-      interactionData.blockedUsers[targetId]?.includes(invitation.senderId)
-    ) {
-      delete interactionData.invitations[invitationKey]
-      saveInteractionData(interactionData)
-      return session.quick('互动设置已变更，这条邀请无法接受。')
-    }
-    const records = invitation.type === 'cum' ? loadData() : loadMofuData()
-    if (
-      getDailyRecord(records, invitation.senderId, getTodayStart()).given >= config.maxCount ||
-      getDailyRecord(records, targetId, getTodayStart()).received >= config.maxCount2
-    ) {
-      delete interactionData.invitations[invitationKey]
-      saveInteractionData(interactionData)
-      return session.quick('今日互动次数已用完，这条邀请无法接受。')
-    }
-    const error = getEligibilityError(invitation.type, invitation.senderId, targetId)
-    if (error) {
-      delete interactionData.invitations[invitationKey]
-      saveInteractionData(interactionData)
-      return session.quick([
-        error,
-        [Messages.mention(session.userId), Messages.mention(invitation.senderId.slice(session.api.adapter.identity.length))]
-      ])
-    }
-    delete interactionData.invitations[invitationKey]
-    saveInteractionData(interactionData)
-    return settleInvitation(session, invitation)
   }
 
   ctx
@@ -384,7 +275,7 @@ export function main(ctx: Context, config: Config) {
         }
         return
       }
-      return startInvitation(session, 'cum', targetId, cut)
+      return settleInteraction(session, 'cum', targetId, cut)
     })
 
   ctx
@@ -394,21 +285,11 @@ export function main(ctx: Context, config: Config) {
       const targetId = args[0] ?? session.userId
       const params = [Messages.mention(targetId), Messages.mention(session.userId)]
       if (targetId === session.userId) return session.quick(['想和谁一起磨豆腐？请 @ 一位群友哦～', params])
-      return startInvitation(session, 'mofu', targetId)
+      return settleInteraction(session, 'mofu', targetId)
     })
 
   ctx
-    .command('interaction-accept - 接受待处理的互动邀请')
-    .shortcut('接受互动')
-    .action((_, session) => respondToInvitation(session, true))
-
-  ctx
-    .command('interaction-reject - 拒绝待处理的互动邀请')
-    .shortcut('拒绝互动')
-    .action((_, session) => respondToInvitation(session, false))
-
-  ctx
-    .command('interaction-block <user:string> - 屏蔽群友的互动邀请')
+    .command('interaction-block <user:string> - 屏蔽群友的互动')
     .shortcut('屏蔽互动')
     .action(({ args }, session) => {
       const userId = getUserKey(session, session.userId)
@@ -417,14 +298,12 @@ export function main(ctx: Context, config: Config) {
       const data = loadInteractionData()
       if (data.blockedUsers[userId]?.includes(blockedId)) return session.quick('你已经屏蔽了这位群友。')
       data.blockedUsers[userId] = [...(data.blockedUsers[userId] ?? []), blockedId]
-      for (const [key, invitation] of Object.entries(data.invitations))
-        if (invitation.targetId === userId && invitation.senderId === blockedId) delete data.invitations[key]
       saveInteractionData(data)
-      return session.quick('已屏蔽该群友的互动邀请。')
+      return session.quick('已屏蔽该群友的互动。')
     })
 
   ctx
-    .command('interaction-unblock <user:string> - 取消屏蔽群友的互动邀请')
+    .command('interaction-unblock <user:string> - 取消屏蔽群友的互动')
     .shortcut('取消屏蔽互动')
     .action(({ args }, session) => {
       const userId = getUserKey(session, session.userId)
@@ -438,26 +317,24 @@ export function main(ctx: Context, config: Config) {
     })
 
   ctx
-    .command('interaction-off - 关闭自己的互动邀请')
+    .command('interaction-off - 关闭自己的互动')
     .shortcut('关闭互动')
     .action((_, session) => {
       const userId = getUserKey(session, session.userId)
       const data = loadInteractionData()
       data.disabledUsers[userId] = true
-      for (const [key, invitation] of Object.entries(data.invitations))
-        if (invitation.senderId === userId || invitation.targetId === userId) delete data.invitations[key]
       saveInteractionData(data)
-      return session.quick('已关闭互动邀请，使用“开启互动”可以重新开启。')
+      return session.quick('已关闭互动，使用“开启互动”可以重新开启。')
     })
 
   ctx
-    .command('interaction-on - 开启自己的互动邀请')
+    .command('interaction-on - 开启自己的互动')
     .shortcut('开启互动')
     .action((_, session) => {
       const data = loadInteractionData()
       delete data.disabledUsers[getUserKey(session, session.userId)]
       saveInteractionData(data)
-      return session.quick('已开启互动邀请。')
+      return session.quick('已开启互动。')
     })
 
   ctx
