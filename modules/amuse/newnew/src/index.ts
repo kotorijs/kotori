@@ -42,6 +42,9 @@ export function main(ctx: Context, config: Config) {
   const DATA_FILE = 'cum_you_data.json'
   const loadData = () => ctx.file.load<CumData>(DATA_FILE, 'json', {})
   const saveData = (data: CumData) => ctx.file.save(DATA_FILE, data)
+  const MOFU_DATA_FILE = 'mofu_you_data.json'
+  const loadMofuData = () => ctx.file.load<CumData>(MOFU_DATA_FILE, 'json', {})
+  const saveMofuData = (data: CumData) => ctx.file.save(MOFU_DATA_FILE, data)
   const getTodayStart = () => new Date(new Date().setHours(0, 0, 0, 0)).getTime()
 
   ctx
@@ -196,7 +199,7 @@ export function main(ctx: Context, config: Config) {
       }
       if (targetLength === 0) return session.quick(['{0} 是平的啊！你干什么了！', params])
       if (targetLength < 0 && senderLength < 0)
-        return session.quick(['群友 {0} 和 {1} 你都是可爱的女孩子噢( •̀ ω •́ )✧，无法进行社保！', params])
+        return session.quick(['群友 {0} 和 {1} 都是可爱的女孩子噢( •̀ ω •́ )✧，可以试试磨豆腐！', params])
       if (targetLength > 0 && senderLength < 0) return session.quick(['你在想什么？？{1} 你是可爱的女孩子啊( •̀ ω •́ )✧', params])
       if (targetLength > 0 && senderLength > 0) return session.quick(['？？楠楠？？绝对不行！{1}', params])
       if (targetThickness < senderThickness) return session.quick(['群友 {0} 的OO太小了，{1} 你的社保无法进入！', params])
@@ -253,6 +256,56 @@ export function main(ctx: Context, config: Config) {
       data[senderId] = senderRecord
       data[targetFullId] = targetRecord
       saveData(data)
+    })
+
+  ctx
+    .command('mofu [user:string] - 与群友玩磨豆腐互动')
+    .shortcut('磨豆腐')
+    .action(({ args }, session) => {
+      const targetId = args[0] ?? session.userId
+      const params = [Messages.mention(targetId), Messages.mention(session.userId)]
+      if (targetId === session.userId) return session.quick(['想和谁一起磨豆腐？请 @ 一位群友哦～', params])
+
+      const todayStart = getTodayStart()
+      const senderId = `${session.api.adapter.identity}${session.userId}`
+      const targetFullId = `${session.api.adapter.identity}${targetId}`
+      const data = loadMofuData()
+      const senderRecord = data[senderId] ?? { given: 0, received: 0, lastTime: 0 }
+      if (senderRecord.lastTime < todayStart) {
+        senderRecord.given = 0
+        senderRecord.received = 0
+        senderRecord.lastTime = Date.now()
+      }
+      if (senderRecord.given >= config.maxCount)
+        return session.quick(['{1} 今天磨豆腐已经 {0} 次啦，歇会儿吧！', [config.maxCount, params[1]]])
+
+      const lengthData = loadTodayData()
+      const [targetLength, senderLength] = [targetFullId, senderId].map((id) => {
+        if (Array.isArray(lengthData[id])) return lengthData[id][0]
+        lengthData[id] = [getNewLength(), getNewThickness()]
+        saveTodayData(lengthData)
+        return lengthData[id][0]
+      })
+      if (targetLength >= 0 || senderLength >= 0)
+        return session.quick(['磨豆腐需要双方今日的牛牛长度都为负数哦～先用 /dick 看看吧。', params])
+
+      const targetRecord = data[targetFullId] ?? { given: 0, received: 0, lastTime: 0 }
+      if (targetRecord.lastTime < todayStart) {
+        targetRecord.given = 0
+        targetRecord.received = 0
+        targetRecord.lastTime = Date.now()
+      }
+      if (targetRecord.received >= config.maxCount2)
+        return session.quick(['{0} 今天已经磨过 {1} 次啦，先休息一下吧！', [Messages.mention(targetId), config.maxCount2]])
+
+      senderRecord.given += 1
+      targetRecord.received += 1
+      senderRecord.lastTime = Date.now()
+      targetRecord.lastTime = senderRecord.lastTime
+      data[senderId] = senderRecord
+      data[targetFullId] = targetRecord
+      saveMofuData(data)
+      return session.quick(['{1} 和 {0} 一起磨出了嫩豆腐，配合默契！', params])
     })
 
   ctx
