@@ -1,4 +1,4 @@
-import { type Context, Messages, type SessionMsg, Tsu, UserAccess } from 'kotori-bot'
+import { type Context, type Message, Messages, type SessionMsg, Tsu, UserAccess } from 'kotori-bot'
 
 export const lang = [__dirname, '../locales']
 
@@ -34,6 +34,11 @@ type InteractionType = 'cum' | 'mofu'
 interface InteractionData {
   disabledUsers: Record<string, boolean>
   blockedUsers: Record<string, string[]>
+}
+
+interface InteractionResult {
+  message: Message
+  stop: boolean
 }
 
 export function main(ctx: Context, config: Config) {
@@ -91,23 +96,32 @@ export function main(ctx: Context, config: Config) {
     if (targetThickness < senderThickness) return '群友 {0} 的OO太小了，{1} 你的社保无法进入！'
     return undefined
   }
-  const settleInteraction = async (session: SessionMsg, type: InteractionType, targetUserId: string, cut = false): Promise<void> => {
+  const settleInteraction = async (
+    session: SessionMsg,
+    type: InteractionType,
+    targetUserId: string,
+    cut = false
+  ): Promise<InteractionResult> => {
     const senderId = getUserKey(session, session.userId)
     const targetId = getUserKey(session, targetUserId)
     const params = [Messages.mention(targetUserId), Messages.mention(session.userId)]
     const interactionData = loadInteractionData()
-    if (interactionData.disabledUsers[senderId]) return session.quick('你已关闭互动，使用“开启互动”重新开启。')
-    if (interactionData.disabledUsers[targetId]) return session.quick(['群友 {0} 已关闭互动。', params])
-    if (interactionData.blockedUsers[targetId]?.includes(senderId)) return session.quick(['群友 {0} 暂不接受来自你的互动。', params])
-    if (interactionData.blockedUsers[senderId]?.includes(targetId)) return session.quick(['你已屏蔽群友 {0}，无法对其发起互动。', params])
+    if (interactionData.disabledUsers[senderId]) return { message: '你已关闭互动，使用“开启互动”重新开启。', stop: true }
+    if (interactionData.disabledUsers[targetId]) return { message: session.format('群友 {0} 已关闭互动。', params), stop: false }
+    if (interactionData.blockedUsers[targetId]?.includes(senderId))
+      return { message: session.format('群友 {0} 暂不接受来自你的互动。', params), stop: false }
+    if (interactionData.blockedUsers[senderId]?.includes(targetId))
+      return { message: session.format('你已屏蔽群友 {0}，无法对其发起互动。', params), stop: false }
     const records = type === 'cum' ? loadData() : loadMofuData()
     const todayStart = getTodayStart()
     const senderRecord = getDailyRecord(records, senderId, todayStart)
     const targetRecord = getDailyRecord(records, targetId, todayStart)
-    if (senderRecord.given >= config.maxCount) return session.quick(['{1} 今天的主动互动次数已用完啦，明天再来吧。', params])
-    if (targetRecord.received >= config.maxCount2) return session.quick(['{0} 今天的被动互动次数已用完啦。', params])
+    if (senderRecord.given >= config.maxCount)
+      return { message: session.format('{1} 今天的主动互动次数已用完啦，明天再来吧。', params), stop: true }
+    if (targetRecord.received >= config.maxCount2)
+      return { message: session.format('{0} 今天的被动互动次数已用完啦。', params), stop: false }
     const error = getEligibilityError(type, senderId, targetId)
-    if (error) return session.quick([error, params])
+    if (error) return { message: session.format(error, params), stop: false }
     const now = Date.now()
     if (type === 'mofu') {
       senderRecord.given += 1
@@ -115,7 +129,7 @@ export function main(ctx: Context, config: Config) {
       senderRecord.lastTime = now
       targetRecord.lastTime = now
       saveMofuData(records)
-      return session.quick(['{1} 和 {0} 一起磨出了嫩豆腐，配合默契！', params])
+      return { message: session.format('{1} 和 {0} 一起磨出了嫩豆腐，配合默契！', params), stop: false }
     }
     const noPregnancy = Math.random() < config.probability
     const babyTypes = [
@@ -140,9 +154,9 @@ export function main(ctx: Context, config: Config) {
     senderRecord.lastTime = now
     targetRecord.lastTime = now
     saveData(records)
-    if (cut && !cutFailed) return session.quick(['{1} 和 {0} 成功寸止！(好腰力！)', params])
-    if (noPregnancy) return session.quick(['{1} 和 {0} 完成了社保互动，但没有怀孕……', params])
-    return session.quick([`{1} 和 {0} 完成了社保互动，群友诞下了 ${pickBaby()}`, params])
+    if (cut && !cutFailed) return { message: session.format('{1} 和 {0} 成功寸止！(好腰力！)', params), stop: false }
+    if (noPregnancy) return { message: session.format('{1} 和 {0} 完成了社保互动，但没有怀孕……', params), stop: false }
+    return { message: session.format(`{1} 和 {0} 完成了社保互动，群友诞下了 ${pickBaby()}`, params), stop: false }
   }
 
   ctx
@@ -249,14 +263,30 @@ export function main(ctx: Context, config: Config) {
     })
 
   ctx
-    .command('cum [user:string] - 社保你的群友')
+    .command('cum [...users:string] - 社保你的群友')
     .shortcut('社保')
     .option('C', 'cut:boolean 寸止模式')
-    .action(({ args, options: { cut } }, session) => {
+    .action(async ({ args, options: { cut } }, session) => {
+      const targets = [...new Set(args.map((userId) => /^<@!?(\w+)>$/.exec(userId)?.[1] ?? userId))].filter(
+        (userId) => userId && userId !== session.userId
+      )
+      if (targets.length > 0) {
+        const results: Message[] = []
+        for (const [index, targetId] of targets.entries()) {
+          const result = await settleInteraction(session, 'cum', targetId, cut)
+          results.push(result.message)
+          if (result.stop) {
+            const remaining = targets.length - index - 1
+            if (remaining > 0) results.push(`剩余 ${remaining} 位群友未处理。`)
+            break
+          }
+        }
+        return Messages(...results.flatMap((message, index) => (index === 0 ? [message] : [Messages.text('\n'), message])))
+      }
       const data = loadData()
       const senderId = getUserKey(session, session.userId)
       const senderRecord = getDailyRecord(data, senderId, getTodayStart())
-      const targetId = args[0] ?? session.userId
+      const targetId = session.userId
       const params = [Messages.mention(targetId), Messages.mention(session.userId)]
       if (senderRecord.given >= config.maxCount)
         return session.quick(['{1} 你今天已经 {0} 次了，身体要被掏空了哦！休息下吧。', [config.maxCount, params[1]]])
@@ -275,17 +305,16 @@ export function main(ctx: Context, config: Config) {
         }
         return
       }
-      return settleInteraction(session, 'cum', targetId, cut)
     })
 
   ctx
     .command('mofu [user:string] - 与群友玩磨豆腐互动')
     .shortcut('磨豆腐')
-    .action(({ args }, session) => {
+    .action(async ({ args }, session) => {
       const targetId = args[0] ?? session.userId
       const params = [Messages.mention(targetId), Messages.mention(session.userId)]
       if (targetId === session.userId) return session.quick(['想和谁一起磨豆腐？请 @ 一位群友哦～', params])
-      return settleInteraction(session, 'mofu', targetId)
+      return (await settleInteraction(session, 'mofu', targetId)).message
     })
 
   ctx

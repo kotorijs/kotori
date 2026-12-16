@@ -1,6 +1,6 @@
 import { Elements, type Message, type MessageList, type MessageMapping, MessageSingle, Messages } from 'kotori-bot'
 import { MEDIA_KEY, REPLY_KEY } from './constants'
-import { FileType, type MessageAttachment, type MessageReference } from './types'
+import { FileType, type MessageAttachment, type MessageReference, type User } from './types'
 
 export class QQElements extends Elements {
   public getSupportsElements(): (keyof MessageMapping)[] {
@@ -57,7 +57,12 @@ export class QQElements extends Elements {
     return new MessageSingle('text', { text: raw })
   }
 
-  public parseQQMessage(d: { content?: string; attachments?: MessageAttachment[]; message_reference?: MessageReference }): {
+  public parseQQMessage(d: {
+    content?: string
+    attachments?: MessageAttachment[]
+    mentions?: User[]
+    message_reference?: MessageReference
+  }): {
     message: Message
     messageAlt: string
   } {
@@ -69,11 +74,15 @@ export class QQElements extends Elements {
       segments.push(new MessageSingle('reply', { messageId: d.message_reference.message_id }))
     }
 
-    // 2. Text (strip leading/embedded <@!...> or <@...>)
-    const rawContent = (d.content ?? '').replace(/<@!?\w+>/g, '').trim()
-    if (rawContent) {
-      altText += rawContent
-      segments.push(new MessageSingle('text', { text: rawContent }))
+    // 2. Text (keep mentioned user ids so commands can read multiple targets)
+    const content = d.content ?? ''
+    const mentionIds = [...content.matchAll(/<@!?(\w+)>/g)].map((match) => match[1])
+    const missingMentionIds = (d.mentions ?? []).map(({ id }) => id).filter((id) => !mentionIds.includes(id))
+    const plainContent = content.replace(/<@!?\w+>/g, '').trim()
+    const commandContent = [content.replace(/<@!?(\w+)>/g, ' $1 ').trim(), ...missingMentionIds].filter(Boolean).join(' ')
+    if (commandContent) {
+      altText += plainContent
+      segments.push(new MessageSingle('text', { text: commandContent }))
     }
 
     // 3. Attachments
@@ -106,7 +115,7 @@ export class QQElements extends Elements {
     }
 
     const message = segments.length === 0 ? '' : segments.length === 1 ? segments[0] : Messages(...segments)
-    return { message, messageAlt: altText || rawContent }
+    return { message, messageAlt: altText || plainContent }
   }
 }
 
